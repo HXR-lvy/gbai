@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Data files (large)
+data/gsl/*.skels
+data/gsl/*.text
+data/gsl/*.gloss
+data/gsl/*.files
+data/csl/*.skels
+data/csl/*.text
+data/csl/*.gloss
+data/csl/*.files
+phoenix-pre/
+phoenix_frames.zip
+*.zip
+
+# Training outputs
+outputs/
+*.pt
+*.pth
+
+# Paper PDFs (large, ~24MB)
+paper/
+
+# Git
+.git/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
