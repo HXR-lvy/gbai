@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Render upper-body + hands skeleton for MediaPipe-style keypoints (no face).
+"""Render MediaPipe 33-body + 21+21 hands skeleton for frame_dim=151.
 
-frame_dim = 27*3 + 21*3 + 21*3 + 1(counter) = 208
-
-Order: body_xy(27*2) body_scores(27) lh_xy(21*2) rh_xy(21*2) lh_scores(21) rh_scores(21) counter(1)
+Format (151 values): body_xy(66) + lh_xy(42) + rh_xy(42) + counter(1) = 151
+No confidence scores — xy coords only.
 
 Usage:
     python scripts/render_upper_body.py --pose outputs/asl_gsl/pred.npy --out demo.gif
@@ -21,18 +20,29 @@ import numpy as np
 from matplotlib.animation import FuncAnimation, PillowWriter
 
 
-# MediaPipe upper-body bone connections (indices within 27 body keypoints)
-# Based on MediaPipe Pose: https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker
+# MediaPipe Pose bone connections (33 body keypoints)
+# Indices 0-32: nose, eyes, ears, mouth, shoulders, elbows, wrists, 
+#               pinkies, indexes, thumbs, hips, knees, ankles, heels, foot_indexes
 BODY_BONES = [
-    (0, 1), (1, 2), (2, 3), (3, 7),          # nose -> left eye -> left ear
-    (0, 4), (4, 5), (5, 6), (6, 8),           # nose -> right eye -> right ear
-    (9, 10),                                    # mouth
-    (11, 12),                                   # shoulders
-    (11, 13), (13, 15),                         # left arm
-    (12, 14), (14, 16),                         # right arm
-    (11, 23), (12, 24), (23, 24),              # torso
-    (15, 17), (15, 19), (15, 21), (17, 19),    # left hand (palm + thumb)
-    (16, 18), (16, 20), (16, 22), (18, 20),    # right hand
+    # Face
+    (0, 1), (0, 4), (1, 2), (2, 3), (4, 5), (5, 6),
+    (1, 7), (4, 8),
+    (9, 10),
+    # Upper body
+    (11, 12),  # shoulders
+    (11, 13), (13, 15),  # left arm
+    (12, 14), (14, 16),  # right arm
+    (11, 23), (12, 24), (23, 24),  # torso
+    # Hands (wrist to fingers)
+    (15, 17), (15, 19), (15, 21),  # left palm
+    (17, 19),
+    (16, 18), (16, 20), (16, 22),  # right palm
+    (18, 20),
+    # Lower body
+    (23, 25), (25, 27),  # left leg
+    (24, 26), (26, 28),  # right leg
+    (27, 29), (27, 31), (29, 31),  # left ankle/heel/toe
+    (28, 30), (28, 32), (30, 32),  # right ankle/heel/toe
 ]
 
 # MediaPipe hand bone connections (21 keypoints per hand)
@@ -46,49 +56,34 @@ HAND_BONES = [
 ]
 
 
-def parse_frame_208(frame: np.ndarray) -> dict:
-    """Parse 208-dim frame into body and hand points."""
-    body_xy = frame[0:54].reshape(27, 2)         # 27 * 2
-    body_scores = frame[54:81]                    # 27 scores
-    lh_xy = frame[81:123].reshape(21, 2)          # 21 * 2
-    rh_xy = frame[123:165].reshape(21, 2)         # 21 * 2
-    lh_scores = frame[165:186]                    # 21 scores
-    rh_scores = frame[186:207]                    # 21 scores
-    # frame[207] is counter, skip
-
-    return {
-        "body": body_xy,
-        "body_scores": body_scores,
-        "lh": lh_xy,
-        "lh_scores": lh_scores,
-        "rh": rh_xy,
-        "rh_scores": rh_scores,
-    }
+def parse_frame_151(frame: np.ndarray) -> dict:
+    """Parse 151-dim frame into body and hand points (xy only, no scores)."""
+    frame = np.asarray(frame).ravel()
+    body_xy = frame[0:66].reshape(33, 2)     # 33 * 2 = 66
+    lh_xy = frame[66:108].reshape(21, 2)       # 21 * 2 = 42
+    rh_xy = frame[108:150].reshape(21, 2)      # 21 * 2 = 42
+    # frame[150] is counter, ignored
+    return {"body": body_xy, "lh": lh_xy, "rh": rh_xy}
 
 
-def render_upper_body(
+def render_151(
     poses: np.ndarray,
     out_path: Path,
     fps: int = 25,
     dark_bg: bool = True,
 ) -> None:
     T = poses.shape[0]
-    all_body = []
-    all_lh = []
-    all_rh = []
 
-    for t in range(T):
-        kp = parse_frame_208(poses[t])
-        all_body.append(kp["body"])
-        all_lh.append(kp["lh"])
-        all_rh.append(kp["rh"])
+    all_body = np.array([parse_frame_151(poses[t])["body"] for t in range(T)])
+    all_lh = np.array([parse_frame_151(poses[t])["lh"] for t in range(T)])
+    all_rh = np.array([parse_frame_151(poses[t])["rh"] for t in range(T)])
 
-    all_body = np.stack(all_body)  # (T, 27, 2)
-    all_lh = np.stack(all_lh)      # (T, 21, 2)
-    all_rh = np.stack(all_rh)      # (T, 21, 2)
-
-    # Compute bounds
-    all_xy = np.concatenate([all_body.reshape(T, -1, 2), all_lh.reshape(T, -1, 2), all_rh.reshape(T, -1, 2)], axis=1)
+    # Compute view bounds
+    all_xy = np.concatenate([
+        all_body.reshape(T, -1, 2),
+        all_lh.reshape(T, -1, 2),
+        all_rh.reshape(T, -1, 2),
+    ], axis=1)
     finite = np.isfinite(all_xy)
     x_vals = all_xy[:, :, 0][finite[:, :, 0]]
     y_vals = all_xy[:, :, 1][finite[:, :, 1]]
@@ -109,7 +104,7 @@ def render_upper_body(
     # Body bones
     body_lines = []
     for i, j in BODY_BONES:
-        if i < 27 and j < 27:
+        if i < 33 and j < 33:
             line, = ax.plot([], [], color=bc, linewidth=1.5, alpha=0.6)
             body_lines.append((i, j, line))
 
@@ -129,15 +124,15 @@ def render_upper_body(
     ax.set_xlim(x_min - pad, x_max + pad)
     ax.set_ylim(y_max + pad, y_min - pad)
     ax.set_aspect("equal", adjustable="box")
-    ax.set_title("SignLLM Upper Body", color="white" if dark_bg else "black", fontsize=10)
+    ax.set_title("SignLLM Skeleton (MediaPipe 33-body + hands)", color="white" if dark_bg else "black", fontsize=10)
     ax.axis("off")
 
     def update(t: int):
         body = all_body[t]
         lh = all_lh[t]
         rh = all_rh[t]
-
         artists = []
+
         scatter_body.set_offsets(body)
         artists.append(scatter_body)
         scatter_lh.set_offsets(lh)
@@ -165,8 +160,8 @@ def render_upper_body(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Render upper-body skeleton animation.")
-    parser.add_argument("--pose", type=Path, required=True, help="Path to pred.npy (T, 208) skeleton array.")
+    parser = argparse.ArgumentParser(description="Render MediaPipe 151-dim skeleton animation.")
+    parser.add_argument("--pose", type=Path, required=True, help="Path to pred.npy (T, 151) skeleton array.")
     parser.add_argument("--out", type=Path, default=None, help="Output path (.gif or .mp4).")
     parser.add_argument("--fps", type=int, default=25)
     parser.add_argument("--dark", action="store_true", default=True)
@@ -178,8 +173,8 @@ def main() -> None:
         poses = poses.reshape(poses.shape[0], -1)
     print(f"Loaded poses: {poses.shape}")
 
-    out_path = args.out or args.pose.parent / "upper_body.gif"
-    render_upper_body(poses, out_path, fps=args.fps, dark_bg=not args.light)
+    out_path = args.out or args.pose.parent / "skeleton.gif"
+    render_151(poses, out_path, fps=args.fps, dark_bg=not args.light)
 
 
 if __name__ == "__main__":
