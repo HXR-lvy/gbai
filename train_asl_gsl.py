@@ -38,6 +38,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--dropout", type=float, default=0.1)
     p.add_argument("--max_samples", type=int, default=0, help="0 = use all samples")
     p.add_argument("--num_workers", type=int, default=0)
+    p.add_argument("--max_tgt_len", type=int, default=4096, help="Max target sequence length (frames)")
+    p.add_argument("--max_src_len", type=int, default=512)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     return p.parse_args()
 
@@ -102,6 +104,8 @@ def main() -> None:
     model = DualLanguageTransformer(
         vocab_size=tokenizer.vocab_size,
         lang_frame_dims=lang_frame_dims,
+        max_tgt_len=args.max_tgt_len,
+        max_src_len=args.max_src_len,
         d_model=args.d_model,
         nhead=args.nhead,
         num_encoder_layers=args.num_encoder_layers,

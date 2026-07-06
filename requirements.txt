@@ -1,6 +1,15 @@
-torch
+﻿torch
 numpy
 scikit-learn
 matplotlib
 tqdm
 Pillow
+
+# Pose-to-video generation (ControlNet + AnimateDiff)
+diffusers
+transformers
+accelerate
+controlnet_aux
+opencv-python
+imageio
+imageio-ffmpeg
