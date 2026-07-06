@@ -64,6 +64,12 @@ def main() -> None:
     skeleton_images = poses_to_openpose_images(poses, canvas_size=(512, 768))
     print(f"Generated {len(skeleton_images)} skeleton frames")
 
+    # Read metadata if available
+    meta_path = args.pose.parent / "metadata.txt"
+    if meta_path.exists():
+        with open(meta_path, "r") as f:
+            print(f"Metadata: {f.read().strip()}")
+
     # Step 3: Build prompt
     prompt = args.prompt or (
         "a person performing sign language, upper body portrait, "

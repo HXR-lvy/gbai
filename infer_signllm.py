@@ -236,6 +236,8 @@ def main() -> None:
     counter_path = args.out_dir / "pred_counters.npy"
     np.save(pred_path, pose.astype(np.float32))
     np.save(counter_path, counters.astype(np.float32))
+    meta_path = args.out_dir / "metadata.txt"
+    meta_path.write_text(f"language: {language}\ntext: {args.text}\nmode: {mode}\nframes: {effective_len}\n", encoding="utf-8")
     render_gif(pose, args.gif)
 
     print(f"Input text: {args.text}")
@@ -249,3 +251,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    print(f"Saved metadata to {meta_path}")
