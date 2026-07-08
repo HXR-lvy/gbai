@@ -33,7 +33,7 @@ class DualLanguageTransformer(nn.Module):
         dropout: float = 0.1,
         pad_id: int = 0,
         max_src_len: int = 512,
-        max_tgt_len: int = 2048,
+        max_tgt_len: int = 4096,
     ):
         super().__init__()
         self.d_model = d_model
