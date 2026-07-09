@@ -15,6 +15,7 @@ def pose_mse_loss(
     counter_weight: float = 0.1,
     pred_counters: Optional[torch.Tensor] = None,
     tgt_counters: Optional[torch.Tensor] = None,
+    pose_weights: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     batch_size, max_len, frame_dim = tgt_poses.shape
     mask = torch.zeros(batch_size, max_len, 1, device=tgt_poses.device, dtype=tgt_poses.dtype)
@@ -23,7 +24,10 @@ def pose_mse_loss(
         mask[index, :length, 0] = 1.0
 
     pose_diff = (pred_poses - tgt_poses) ** 2
-    pose_loss = (pose_diff * mask).sum() / (mask.sum() * frame_dim)
+    if pose_weights is not None:
+        w = pose_weights.to(pose_diff.device).view(1, 1, -1)
+        pose_diff = pose_diff * w
+    pose_loss = (pose_diff * mask).sum() / (mask.sum() * max(pose_weights.sum().item(), 1) if pose_weights is not None else mask.sum() * frame_dim)
 
     if pred_counters is None or tgt_counters is None or counter_weight <= 0:
         return pose_loss

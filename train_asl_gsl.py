@@ -41,6 +41,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--max_tgt_len", type=int, default=4096, help="Max target sequence length (frames)")
     p.add_argument("--max_src_len", type=int, default=512)
     p.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    p.add_argument("--hand_weight", type=float, default=3.0, help="Weight multiplier for hand keypoints in loss")
     return p.parse_args()
 
 
@@ -119,6 +120,13 @@ def main() -> None:
     # --- Optimizer ---
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
+    # Hand-weighted loss: body=1x, hands=Nx for sign language emphasis
+    pose_weights = torch.ones(150)
+    pose_weights = torch.ones(151)
+    pose_weights[66:150] = args.hand_weight  # LH(42) + RH(42)
+    pose_weights[150] = 0.0                  # counter handled separately
+    print(f"Hand weight: {args.hand_weight}x")
+
     # --- Save tokenizer and config ---
     with (args.out_dir / "tokenizer.pkl").open("wb") as f:
         pickle.dump(tokenizer, f)
@@ -150,6 +158,7 @@ def main() -> None:
                 pred_poses, tgt_poses, tgt_lengths,
                 counter_weight=args.counter_weight,
                 pred_counters=pred_counters, tgt_counters=tgt_counters,
+                pose_weights=pose_weights,
             )
 
             optimizer.zero_grad(set_to_none=True)

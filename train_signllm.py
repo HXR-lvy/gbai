@@ -61,6 +61,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rl_eta", type=float, default=1.0)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--num_workers", type=int, default=0)
+    parser.add_argument("--hand_weight", type=float, default=3.0, help="Weight multiplier for hand keypoints in loss")
     return parser.parse_args()
 
 
@@ -245,6 +246,7 @@ def evaluate(
                 counter_weight=args.counter_weight,
                 pred_counters=pred_counters,
                 tgt_counters=tgt_counters,
+                pose_weights=pose_weights,
             )
             batch_size = src.size(0)
             total_loss += loss.item() * batch_size
@@ -328,11 +330,19 @@ def main() -> None:
 
     model = build_model(args, tokenizer.vocab_size, meta.get("frame_dim", 151)).to(device)
 
+    pose_weights = torch.ones(frame_dim)
+    pose_weights[66:150] = args.hand_weight
+    pose_weights[150] = 0.0
+
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     rl_loss_fn = RLLoss(eta=args.rl_eta)
     plc = PriorityLearningChannel(reward_threshold=args.plc_threshold)
 
+    print(f"Hand weight: {args.hand_weight}x, frame_dim={frame_dim_val}")
+
     best_dev = float("inf")
+    fdv = meta.get("frame_dim", args.frame_dim or 151)
+    print(f"Hand weight: {args.hand_weight}x, frame_dim={fdv}")
     best_path = args.out_dir / "best.pt"
 
     with (args.out_dir / "tokenizer.pkl").open("wb") as handle:
@@ -390,6 +400,7 @@ def main() -> None:
                     pred_poses, tgt_poses, tgt_lengths,
                     counter_weight=args.counter_weight,
                     pred_counters=pred_counters, tgt_counters=tgt_counters,
+                    pose_weights=pose_weights,
                 )
                 loss = rl_loss_fn(per_sample_mse, rewards) if args.use_rl_loss else pose_loss
             else:
@@ -397,6 +408,7 @@ def main() -> None:
                     pred_poses, tgt_poses, tgt_lengths,
                     counter_weight=args.counter_weight,
                     pred_counters=pred_counters, tgt_counters=tgt_counters,
+                    pose_weights=pose_weights,
                 )
 
             optimizer.zero_grad(set_to_none=True)
