@@ -1,6 +1,6 @@
 # Cloud GPU 32GB (A10 / A5000 / L40S)
 # ====================================
-# Fits d_model=512 training + Qwen2.5-VL-7B evaluator simultaneously
+# Fits d_model=512 training + Qwen3.5-4B evaluator simultaneously
 # Usage: python scripts/train.py --config configs/cloud_32gb.yaml
 
 model:
@@ -46,7 +46,7 @@ text_encoder:
 vlm:
   backend: local
   local:
-    model_name: auto        # 32GB -> auto-selects Qwen2.5-VL-7B
+    model_name: auto        # 32GB -> auto-selects Qwen3.5-4B
     device: auto
     dtype: bfloat16
   api:

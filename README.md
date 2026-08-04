@@ -60,9 +60,9 @@ pip install torch numpy pyyaml matplotlib tqdm sentence-transformers openai
 | Config | GPU | batch_size | d_model | params | VLM auto-select |
 |--------|-----|-----------|---------|--------|----------------|
 | `configs/default.yaml` | Any (dev) | 16 | 512 | ~9.3M | — |
-| `configs/cloud_32gb.yaml` | A10/L40S 32GB | 24 | 512 | ~9.3M | Qwen2.5-VL-7B |
-| `configs/cloud_4090.yaml` | RTX 4090 24GB | 16 | 512 | ~9.3M | Qwen2.5-VL-3B |
-| `configs/cloud_a100.yaml` | A100 80GB | 32 | 768 | ~28M | Qwen2.5-VL-7B |
+| `configs/cloud_32gb.yaml` | A10/L40S 32GB | 24 | 512 | ~9.3M | Qwen3.5-4B |
+| `configs/cloud_4090.yaml` | RTX 4090 24GB | 16 | 512 | ~9.3M | Qwen3.5-4B |
+| `configs/cloud_a100.yaml` | A100 80GB | 32 | 768 | ~28M | Qwen3.5-4B |
 
 ---
 
@@ -110,7 +110,7 @@ gbai/
 │   │   ├── backbone.py      # DiffusionTransformer
 │   │   └── diffusion.py     # DDPM/DDIM diffusion
 │   ├── evaluation/
-│   │   ├── vlm_local.py     # Qwen2-VL local evaluator
+│   │   ├── vlm_local.py     # Qwen3.5 local evaluator
 │   │   ├── vlm_api.py       # GPT-4V/Claude/Gemini API evaluator
 │   │   └── metrics.py       # MSE, DTW
 │   ├── rendering/skeleton.py
