@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""Train the three-part VQ-VAE sign tokenizer (Stage 1).
+
+Usage:
+    python scripts/train_sign_tokenizer.py --config configs/qwen_slp.yaml
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import torch
+from torch.utils.data import DataLoader
+
+from src.data.sign_data import (
+    SignTokenDataset,
+    SignWindowCollator,
+    compute_part_stats,
+    load_sign_sequences,
+    split_records,
+)
+from src.models.sign_tokenizer import SignTokenizer
+from src.utils.helpers import load_config, set_seed
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description="Train sign VQ-VAE tokenizer")
+    p.add_argument("--config", type=Path, default=Path("configs/qwen_slp.yaml"))
+    p.add_argument("--device", default="auto")
+    p.add_argument("--epochs", type=int, default=0)
+    p.add_argument("--batch_size", type=int, default=0)
+    p.add_argument("--window", type=int, default=0)
+    p.add_argument("--max_samples", type=int, default=0)
+    p.add_argument("--out", type=Path, default=None)
+    p.add_argument("--seed", type=int, default=42)
+    return p.parse_args()
+
+
+def _serialize_stats(stats):
+    out = {}
+    for lang, parts in stats.items():
+        out[lang] = {
+            part: {"mean": v["mean"].tolist(), "std": v["std"].tolist()}
+            for part, v in parts.items()
+        }
+    return out
+
+
+def main():
+    args = parse_args()
+    set_seed(args.seed)
+    cfg = load_config(args.config)
+    st_cfg = cfg.get("sign_tokenizer", {})
+    tr_cfg = cfg.get("tokenizer_training", {})
+    device = torch.device(args.device if args.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu"))
+
+    language_cfgs = cfg["languages"]
+    max_samples = args.max_samples or tr_cfg.get("max_samples", 0)
+    min_motion = {
+        lang: lcfg.get("min_motion", 0.0)
+        for lang, lcfg in language_cfgs.items()
+    }
+    print("Loading train sequences...")
+    train_seq = load_sign_sequences(
+        language_cfgs, "train", max_samples=max_samples, min_motion=min_motion
+    )
+    train_seq, val_seq = split_records(train_seq, val_ratio=tr_cfg.get("val_ratio", 0.1))
+    stats = compute_part_stats(train_seq)
+
+    train_ds = SignTokenDataset(train_seq, stats, split="train")
+    val_ds = SignTokenDataset(val_seq, stats, split="val")
+    window = args.window or tr_cfg.get("window", 128)
+    batch_size = args.batch_size or tr_cfg.get("batch_size", 64)
+    train_loader = DataLoader(
+        train_ds,
+        batch_size=batch_size,
+        shuffle=True,
+        num_workers=tr_cfg.get("num_workers", 0),
+        collate_fn=SignWindowCollator(window=window, random_crop=True),
+    )
+    val_loader = DataLoader(
+        val_ds,
+        batch_size=batch_size,
+        shuffle=False,
+        num_workers=0,
+        collate_fn=SignWindowCollator(window=window, random_crop=False),
+    )
+
+    model = SignTokenizer(
+        codebook_size=st_cfg.get("codebook_size", 512),
+        code_dim=st_cfg.get("code_dim", 256),
+        hidden=st_cfg.get("hidden", 256),
+        downsample=st_cfg.get("downsample", 8),
+        pose_dim=st_cfg.get("pose_dim", 150),
+    ).to(device)
+    print(f"Tokenizer params: {sum(p.numel() for p in model.parameters()):,}")
+
+    lr = tr_cfg.get("lr", 1e-3)
+    weight_decay = tr_cfg.get("weight_decay", 1e-4)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    epochs = args.epochs or tr_cfg.get("epochs", 80)
+    velocity_weight = tr_cfg.get("velocity_weight", 0.1)
+    out_path = args.out or Path(st_cfg["checkpoint"])
+    best_val = float("inf")
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        total_loss = 0.0
+        for batch in train_loader:
+            pose = batch["pose"].to(device)
+            mask = batch["pose_mask"].to(device)
+            optimizer.zero_grad(set_to_none=True)
+            _, _, loss = model(pose, mask, velocity_weight=velocity_weight)
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+            total_loss += loss.item()
+
+        model.eval()
+        val_loss = 0.0
+        with torch.no_grad():
+            for batch in val_loader:
+                pose = batch["pose"].to(device)
+                mask = batch["pose_mask"].to(device)
+                _, _, loss = model(pose, mask, velocity_weight=velocity_weight)
+                val_loss += loss.item()
+        avg_train = total_loss / max(len(train_loader), 1)
+        avg_val = val_loss / max(len(val_loader), 1)
+        print(f"Epoch {epoch:03d}/{epochs} | train_loss={avg_train:.6f} | val_loss={avg_val:.6f}")
+
+        if avg_val < best_val:
+            best_val = avg_val
+            model.save(
+                out_path,
+                extra={
+                    "stats": _serialize_stats(stats),
+                    "val_loss": best_val,
+                    "epoch": epoch,
+                },
+            )
+            print(f"  Best tokenizer saved: {out_path}")
+
+    print(f"Done. Best val loss: {best_val:.6f}")
+
+
+if __name__ == "__main__":
+    main()

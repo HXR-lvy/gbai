@@ -1,15 +1,38 @@
-﻿torch
-numpy
-scikit-learn
-matplotlib
-tqdm
-Pillow
+﻿# Sign Language Production — Dependencies
+# ========================================
 
-# Pose-to-video generation (ControlNet + AnimateDiff)
-diffusers
-transformers
-accelerate
-controlnet_aux
-opencv-python
-imageio
-imageio-ffmpeg
+# Core ML
+torch>=2.0.0
+numpy>=1.21.0
+pyyaml>=6.0
+
+# Text Encoding
+sentence-transformers>=2.2.0
+
+# Visualization
+matplotlib>=3.5.0
+
+# VLM API (optional)
+openai>=1.0.0
+
+# VLM Local (optional, heavy)
+# transformers>=4.40.0
+# accelerate>=0.28.0
+# qwen-vl-utils
+
+# Video rendering (optional)
+# imageio>=2.30.0
+# imageio-ffmpeg>=0.4.0
+
+# Metrics (optional)
+# scipy>=1.7.0
+
+# Training utilities
+tqdm>=4.60.0
+
+# Qwen3.5 Sign Language Production (optional heavy training)
+transformers>=5.2.0
+peft>=0.18.0
+accelerate>=1.0.0
+sentencepiece>=0.1.99
+scipy>=1.7.0

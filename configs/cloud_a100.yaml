@@ -1,0 +1,68 @@
+model:
+  d_model: 768
+  nhead: 12
+  num_layers: 6
+  dim_feedforward: 3072
+  dropout: 0.1
+  pose_dim: 150
+  text_dim: 384
+
+diffusion:
+  timesteps: 1000
+  beta_start: 0.0001
+  beta_end: 0.02
+  schedule: cosine
+  sampling_steps: 50
+  sampling_mode: ddim
+  eta: 0.0
+
+training:
+  batch_size: 32
+  epochs: 100
+  lr: 0.0002
+  weight_decay: 0.0001
+  grad_clip: 1.0
+  num_workers: 16
+  max_frames: 512
+  hand_weight: 3.0
+  counter_weight: 0.5
+  motion_weight: 0.0
+  vlm_eval_freq: 5
+  vlm_eval_samples: 30
+  vlm_checkpoint_metric: vlm_avg
+
+text_encoder:
+  model_name: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  freeze: true
+  device: cuda
+
+vlm:
+  backend: local
+  local:
+    model_name: auto
+    device: auto
+    dtype: bfloat16
+  api:
+    provider: openai
+    model: gpt-4o
+
+languages:
+  asl:
+    data_dir: data/asl
+    iso_code: ASL
+    text_lang: en
+    name: American Sign Language
+  gsl:
+    data_dir: data/gsl
+    iso_code: GSL
+    text_lang: de
+    name: German Sign Language
+
+inference:
+  max_frames: 256
+  fps: 25
+  motion_threshold: 0.001
+
+output_dir: outputs/cloud
+checkpoint_dir: outputs/cloud/checkpoints
+log_dir: outputs/cloud/logs

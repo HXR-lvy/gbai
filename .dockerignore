@@ -1,0 +1,9 @@
+﻿# .dockerignore
+__pycache__
+*.pyc
+outputs/
+.git/
+Prompt2Sign/
+paper/
+data/
+*.zip

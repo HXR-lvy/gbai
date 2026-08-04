@@ -1,0 +1,85 @@
+# Qwen3.5 sign language production: VQ-VAE tokenizer + LoRA SFT
+# Target: 32GB single GPU (RTX 4080 SUPER / A10 / L40S)
+
+qwen:
+  model_name: Qwen/Qwen3.5-4B-Base
+  adapter_dir: outputs/qwen_slp/lora
+  max_length: 2048
+  generation:
+    max_new_tokens: 2048
+    do_sample: true
+    temperature: 0.2
+    top_p: 0.9
+    repetition_penalty: 1.1
+
+sign_tokenizer:
+  checkpoint: outputs/qwen_slp/sign_tokenizer.pt
+  codebook_size: 512
+  code_dim: 256
+  hidden: 256
+  downsample: 8
+  pose_dim: 150
+
+tokenizer_training:
+  epochs: 80
+  batch_size: 64
+  window: 128
+  lr: 0.001
+  weight_decay: 0.0001
+  velocity_weight: 0.1
+  val_ratio: 0.1
+  num_workers: 0
+  max_samples: 0
+
+qwen_training:
+  epochs: 3
+  batch_size: 2
+  eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  lr: 0.0002
+  warmup_ratio: 0.05
+  grad_clip: 1.0
+  lora_rank: 32
+  lora_alpha: 64
+  lora_dropout: 0.05
+  eval_steps: 500
+  save_steps: 500
+  logging_steps: 20
+  save_total_limit: 3
+
+data:
+  sft_out_dir: data/qwen_sft
+  max_samples: 0
+
+languages:
+  asl:
+    data_dir: data/asl
+    iso_code: ASL
+    text_lang: en
+    name: American Sign Language
+    min_motion: 0.005
+  gsl:
+    data_dir: data/gsl
+    iso_code: GSL
+    text_lang: de
+    name: German Sign Language
+    min_motion: 0.0
+
+vlm:
+  backend: local
+  local:
+    model_name: Qwen/Qwen3.5-4B
+    device: auto
+    dtype: bfloat16
+  api:
+    provider: openai
+    model: gpt-4o
+
+inference:
+  max_frames: 256
+  fps: 25
+  motion_threshold: 0.001
+  smooth: true
+  smooth_window: 5
+
+output_dir: outputs/qwen_slp

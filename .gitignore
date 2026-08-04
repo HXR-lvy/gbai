@@ -39,3 +39,7 @@ Thumbs.db
 .idea/Prompt2Sign/
 data/asl/
 Prompt2Sign/
+
+# Qwen SLP generated token data
+data/qwen_sft/
+*.log

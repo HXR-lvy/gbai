@@ -1,0 +1,78 @@
+# Cloud GPU 32GB (A10 / A5000 / L40S)
+# ====================================
+# Fits d_model=512 training + Qwen2.5-VL-7B evaluator simultaneously
+# Usage: python scripts/train.py --config configs/cloud_32gb.yaml
+
+model:
+  d_model: 512
+  nhead: 8
+  num_layers: 4
+  dim_feedforward: 2048
+  dropout: 0.1
+  pose_dim: 150
+  text_dim: 384
+
+diffusion:
+  timesteps: 1000
+  beta_start: 0.0001
+  beta_end: 0.02
+  schedule: cosine
+  sampling_steps: 50
+  sampling_mode: ddim
+  eta: 0.0
+  cfg_scale: 3.0
+
+training:
+  batch_size: 24           # 32GB can handle 24 with d_model=512
+  epochs: 100
+  lr: 0.0002
+  weight_decay: 0.0001
+  grad_clip: 1.0
+  num_workers: 8
+  max_frames: 512
+  hand_weight: 2.0
+  counter_weight: 0.5
+  motion_weight: 0.1
+  vlm_eval_freq: 5
+  vlm_eval_samples: 10
+  text_drop_prob: 0.1
+  vlm_checkpoint_metric: vlm_avg
+
+text_encoder:
+  model_name: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+  freeze: true
+  device: cuda
+
+vlm:
+  backend: local
+  local:
+    model_name: auto        # 32GB -> auto-selects Qwen2.5-VL-7B
+    device: auto
+    dtype: bfloat16
+  api:
+    provider: openai
+    model: gpt-4o
+
+languages:
+  asl:
+    data_dir: data/asl
+    iso_code: ASL
+    text_lang: en
+    name: American Sign Language
+    min_motion: 0.005
+  gsl:
+    data_dir: data/gsl
+    iso_code: GSL
+    text_lang: de
+    name: German Sign Language
+
+inference:
+  max_frames: 256
+  fps: 25
+  motion_threshold: 0.001
+  smooth: true
+  smooth_window: 5
+
+output_dir: outputs/cloud
+checkpoint_dir: outputs/cloud/checkpoints
+log_dir: outputs/cloud/logs
