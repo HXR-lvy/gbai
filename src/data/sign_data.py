@@ -113,6 +113,53 @@ def denormalize_pose(
     return out
 
 
+def fit_mean_codebooks(
+    sequences: Dict[str, List[Tuple[str, np.ndarray]]],
+    stats: Dict[str, Dict[str, Dict[str, np.ndarray]]],
+    n_clusters: int = 512,
+    iters: int = 15,
+    seed: int = 42,
+) -> Dict[str, np.ndarray]:
+    """K-means centroids of per-sequence mean poses (normalized space).
+
+    Returns {part: (n_clusters, part_dim) float32} used as the per-part
+    mean codebook: the first token of each part encodes the sequence's
+    average pose, and the temporal VQ-VAE codes the residual.
+    """
+    rng = np.random.default_rng(seed)
+    all_means: Dict[str, List[np.ndarray]] = {name: [] for name in PART_SLICES}
+    for lang, records in sequences.items():
+        for _, pose in records:
+            norm = normalize_pose(pose, stats, lang)
+            for name, sl in PART_SLICES.items():
+                all_means[name].append(norm[:, sl].mean(axis=0))
+
+    out: Dict[str, np.ndarray] = {}
+    for name, arrays in all_means.items():
+        data = np.stack(arrays).astype(np.float32)
+        m, dim = data.shape
+        k = min(n_clusters, m)
+        pick = rng.choice(m, size=k, replace=False)
+        centroids = data[pick].copy()
+        for _ in range(iters):
+            dists = ((data[:, None, :] - centroids[None, :, :]) ** 2).sum(-1)
+            assign = dists.argmin(axis=1)
+            new_c = np.zeros_like(centroids)
+            count = np.zeros(k, dtype=np.int64)
+            for j in range(k):
+                sel = assign == j
+                if sel.any():
+                    new_c[j] = data[sel].mean(axis=0)
+                    count[j] = int(sel.sum())
+            empty = count == 0
+            if empty.any():
+                repl = rng.choice(m, size=int(empty.sum()), replace=False)
+                new_c[empty] = data[repl]
+            centroids = new_c
+        out[name] = centroids
+    return out
+
+
 class SignTokenDataset(Dataset):
     """Normalized pose sequences for VQ-VAE training."""
 

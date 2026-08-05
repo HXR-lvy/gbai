@@ -20,6 +20,7 @@ from src.data.sign_data import (
     SignTokenDataset,
     SignWindowCollator,
     compute_part_stats,
+    fit_mean_codebooks,
     load_sign_sequences,
     split_records,
 )
@@ -70,6 +71,11 @@ def main():
     )
     train_seq, val_seq = split_records(train_seq, val_ratio=tr_cfg.get("val_ratio", 0.1))
     stats = compute_part_stats(train_seq)
+    mean_centroids = fit_mean_codebooks(
+        train_seq,
+        stats,
+        n_clusters=st_cfg.get("mean_codebook_size", 512),
+    )
 
     train_ds = SignTokenDataset(train_seq, stats, split="train")
     val_ds = SignTokenDataset(val_seq, stats, split="val")
@@ -96,25 +102,43 @@ def main():
         hidden=st_cfg.get("hidden", 256),
         downsample=st_cfg.get("downsample", 8),
         pose_dim=st_cfg.get("pose_dim", 150),
+        mean_codebook_size=st_cfg.get("mean_codebook_size", 512),
+        ema_decay=st_cfg.get("ema_decay", 0.999),
+        commitment_cost=st_cfg.get("commitment_cost", 0.05),
     ).to(device)
+    model.mean_centroids = {
+        name: torch.as_tensor(centroids, dtype=torch.float32)
+        for name, centroids in mean_centroids.items()
+    }
     print(f"Tokenizer params: {sum(p.numel() for p in model.parameters()):,}")
 
     lr = tr_cfg.get("lr", 1e-3)
     weight_decay = tr_cfg.get("weight_decay", 1e-4)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     epochs = args.epochs or tr_cfg.get("epochs", 80)
+    early_stop_patience = tr_cfg.get("early_stop_patience", 0)
+    quantize_from_epoch = tr_cfg.get("quantize_from_epoch", 3)
+    quantize_lr = tr_cfg.get("quantize_lr", 1e-4)
     velocity_weight = tr_cfg.get("velocity_weight", 0.1)
     out_path = args.out or Path(st_cfg["checkpoint"])
     best_val = float("inf")
+    epochs_no_improve = 0
 
     for epoch in range(1, epochs + 1):
         model.train()
+        quantize = epoch >= quantize_from_epoch
+        if epoch == quantize_from_epoch:
+            for group in optimizer.param_groups:
+                group["lr"] = quantize_lr
+            print(f"Quantization starts: lr -> {quantize_lr}")
         total_loss = 0.0
         for batch in train_loader:
             pose = batch["pose"].to(device)
             mask = batch["pose_mask"].to(device)
             optimizer.zero_grad(set_to_none=True)
-            _, _, loss = model(pose, mask, velocity_weight=velocity_weight)
+            _, _, loss = model(
+                pose, mask, velocity_weight=velocity_weight, quantize=quantize
+            )
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             optimizer.step()
@@ -126,7 +150,9 @@ def main():
             for batch in val_loader:
                 pose = batch["pose"].to(device)
                 mask = batch["pose_mask"].to(device)
-                _, _, loss = model(pose, mask, velocity_weight=velocity_weight)
+                _, _, loss = model(
+                    pose, mask, velocity_weight=velocity_weight, quantize=quantize
+                )
                 val_loss += loss.item()
         avg_train = total_loss / max(len(train_loader), 1)
         avg_val = val_loss / max(len(val_loader), 1)
@@ -134,6 +160,7 @@ def main():
 
         if avg_val < best_val:
             best_val = avg_val
+            epochs_no_improve = 0
             model.save(
                 out_path,
                 extra={
@@ -143,6 +170,15 @@ def main():
                 },
             )
             print(f"  Best tokenizer saved: {out_path}")
+        else:
+            epochs_no_improve += 1
+
+        if early_stop_patience > 0 and epochs_no_improve >= early_stop_patience:
+            print(
+                f"Early stopping after {epoch} epochs "
+                f"(no improvement for {early_stop_patience} epochs)"
+            )
+            break
 
     print(f"Done. Best val loss: {best_val:.6f}")
 

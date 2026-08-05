@@ -14,19 +14,25 @@ qwen:
 
 sign_tokenizer:
   checkpoint: outputs/qwen_slp/sign_tokenizer.pt
-  codebook_size: 512
-  code_dim: 256
-  hidden: 256
+  codebook_size: 2048
+  code_dim: 512
+  hidden: 512
   downsample: 8
   pose_dim: 150
+  mean_codebook_size: 512
+  ema_decay: 0.999
+  commitment_cost: 0.05
 
 tokenizer_training:
-  epochs: 80
+  epochs: 120
   batch_size: 64
   window: 128
   lr: 0.001
+  quantize_lr: 0.0001
   weight_decay: 0.0001
   velocity_weight: 0.1
+  early_stop_patience: 20
+  quantize_from_epoch: 3
   val_ratio: 0.1
   num_workers: 0
   max_samples: 0
