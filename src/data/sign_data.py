@@ -7,6 +7,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
+import torch.nn.functional as F
 from torch.utils.data import Dataset
 
 from src.models.sign_tokenizer import PART_SLICES
@@ -19,7 +20,7 @@ POSE_DIM = 150
 def _read_pose_line(line: str) -> Optional[np.ndarray]:
     values = np.fromstring(line, sep=" ", dtype=np.float32)
     usable = (values.size // FRAME_DIM) * FRAME_DIM
-    if usable < FRAME_DIM * 2:
+    if usable < FRAME_DIM * 8:
         return None
     return values[:usable].reshape(-1, FRAME_DIM)
 
@@ -158,6 +159,78 @@ def fit_mean_codebooks(
             centroids = new_c
         out[name] = centroids
     return out
+
+def _kmeans_unit(
+    data: torch.Tensor,
+    n_clusters: int,
+    iters: int = 8,
+    seed: int = 42,
+) -> torch.Tensor:
+    """Unit-sphere k-means on residual latent directions."""
+    n_clusters = min(n_clusters, data.size(0))
+    g = torch.Generator(device=data.device).manual_seed(seed)
+    idx = torch.randperm(data.size(0), generator=g, device=data.device)[:n_clusters]
+    centroids = F.normalize(data[idx], dim=-1)
+    for _ in range(iters):
+        assign = torch.empty(data.size(0), dtype=torch.long, device=data.device)
+        chunk = 32768
+        for start in range(0, data.size(0), chunk):
+            end = min(start + chunk, data.size(0))
+            assign[start:end] = (data[start:end] @ centroids.t()).argmax(dim=1)
+        new_c = torch.zeros_like(centroids)
+        count = torch.zeros(n_clusters, device=data.device)
+        new_c.scatter_add_(0, assign.unsqueeze(1).expand(-1, data.size(1)), data)
+        count.scatter_add_(0, assign, torch.ones(data.size(0), device=data.device))
+        empty = count < 1
+        if empty.any():
+            n_empty = int(empty.sum().item())
+            repl = torch.randint(0, data.size(0), (n_empty,), device=data.device)
+            new_c[empty] = data[repl]
+            count[empty] = 1.0
+        centroids = F.normalize(new_c / count.unsqueeze(1).clamp(min=1.0), dim=-1)
+    return centroids
+
+
+def fit_residual_codebooks(
+    model,
+    dataset,
+    device,
+    n_clusters: int,
+    max_tokens: int = 200000,
+    iters: int = 8,
+    seed: int = 42,
+):
+    """Collect continuous residual latents and fit post-hoc k-means codes."""
+    model.eval()
+    collected = {name: [] for name in model.parts}
+    with torch.no_grad():
+        for rec in dataset.records:
+            pose = torch.from_numpy(rec["pose"]).unsqueeze(0).to(device)
+            if pose.size(1) < 8:
+                continue
+            mask = torch.ones(pose.size(1), dtype=torch.bool, device=device).unsqueeze(0)
+            parts = model._pose_parts(pose)
+            for name, part in model.parts.items():
+                x = parts[name]
+                mean = model._masked_mean(x, mask)
+                centroids = model.mean_centroids[name].to(x.device)
+                dist = ((mean.unsqueeze(1) - centroids.unsqueeze(0)) ** 2).sum(-1)
+                mean_hat = centroids[dist.argmin(dim=1)]
+                residual = x - mean_hat.unsqueeze(1)
+                z_n = part.continuous_latent(residual)
+                collected[name].append(
+                    z_n.permute(0, 2, 1).reshape(-1, z_n.size(1)).cpu()
+                )
+    out = {}
+    for name in model.parts:
+        data = torch.cat(collected[name], dim=0)
+        if data.size(0) > max_tokens:
+            pick = torch.randperm(data.size(0), generator=torch.Generator().manual_seed(seed))[:max_tokens]
+            data = data[pick]
+        print(f"Fitting residual codebook {name}: {data.size(0)} tokens")
+        out[name] = _kmeans_unit(data.to(device), n_clusters, iters=iters, seed=seed).cpu()
+    return out
+
 
 
 class SignTokenDataset(Dataset):

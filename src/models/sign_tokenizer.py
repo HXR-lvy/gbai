@@ -228,7 +228,7 @@ class PartVQVAE(nn.Module):
             z_q, ids, commit = self.quantizer(z)
         else:
             b, c, n = z.shape
-            z_q = F.normalize(z, dim=1) * self.quantizer.code_norm
+            z_q = F.normalize(z, dim=1, eps=1e-2) * self.quantizer.code_norm
             ids = torch.zeros(b, n, dtype=torch.long, device=z.device)
             commit = z.new_zeros(())
         return z_q, ids, commit
@@ -238,7 +238,7 @@ class PartVQVAE(nn.Module):
         x = x.transpose(1, 2)
         h = self.encoder(x)
         z = self.proj(h)
-        return F.normalize(z, dim=1)
+        return F.normalize(z, dim=1, eps=1e-2)
 
     def _decode_latent(self, z_q: torch.Tensor) -> torch.Tensor:
         """z_q: (B, C, N) -> residual pose part (B, T, part_dim)."""
