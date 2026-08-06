@@ -200,7 +200,6 @@ def main():
         train_dataset=train_ds,
         eval_dataset=eval_ds,
         data_collator=QwenSignCollator(tokenizer),
-        tokenizer=tokenizer,
     )
     trainer.train()
     trainer.save_model(str(out_dir / "final"))
