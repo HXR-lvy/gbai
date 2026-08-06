@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 from src.data.sign_data import (
@@ -39,6 +40,86 @@ def parse_args():
     p.add_argument("--out", type=Path, default=None)
     p.add_argument("--seed", type=int, default=42)
     return p.parse_args()
+
+
+def _kmeans_unit(
+    data: torch.Tensor,
+    n_clusters: int,
+    iters: int = 8,
+    seed: int = 42,
+) -> torch.Tensor:
+    """Unit-sphere k-means on residual latent directions."""
+    n_clusters = min(n_clusters, data.size(0))
+    g = torch.Generator(device=data.device).manual_seed(seed)
+    idx = torch.randperm(data.size(0), generator=g, device=data.device)[:n_clusters]
+    centroids = F.normalize(data[idx], dim=-1)
+    for _ in range(iters):
+        assign = torch.empty(data.size(0), dtype=torch.long, device=data.device)
+        chunk = 32768
+        for start in range(0, data.size(0), chunk):
+            end = min(start + chunk, data.size(0))
+            assign[start:end] = (data[start:end] @ centroids.t()).argmax(dim=1)
+        new_c = torch.zeros_like(centroids)
+        count = torch.zeros(n_clusters, device=data.device)
+        new_c.scatter_add_(
+            0, assign.unsqueeze(1).expand(-1, data.size(1)), data
+        )
+        count.scatter_add_(
+            0, assign, torch.ones(data.size(0), device=data.device)
+        )
+        empty = count < 1
+        if empty.any():
+            n_empty = int(empty.sum().item())
+            repl = torch.randint(
+                0, data.size(0), (n_empty,), device=data.device
+            )
+            new_c[empty] = data[repl]
+            count[empty] = 1.0
+        centroids = F.normalize(
+            new_c / count.unsqueeze(1).clamp(min=1.0), dim=-1
+        )
+    return centroids
+
+
+def _fit_residual_codebooks(
+    model,
+    dataset,
+    device,
+    n_clusters: int,
+    max_tokens: int = 200000,
+    iters: int = 8,
+    seed: int = 42,
+):
+    """Collect continuous residual latents and fit post-hoc k-means codes."""
+    model.eval()
+    collected = {name: [] for name in model.parts}
+    with torch.no_grad():
+        for rec in dataset.records:
+            pose = torch.from_numpy(rec["pose"]).unsqueeze(0).to(device)
+            mask = torch.ones(pose.size(1), dtype=torch.bool, device=device).unsqueeze(0)
+            parts = model._pose_parts(pose)
+            for name, part in model.parts.items():
+                x = parts[name]
+                mean = model._masked_mean(x, mask)
+                centroids = model.mean_centroids[name].to(x.device)
+                dist = ((mean.unsqueeze(1) - centroids.unsqueeze(0)) ** 2).sum(-1)
+                mean_hat = centroids[dist.argmin(dim=1)]
+                residual = x - mean_hat.unsqueeze(1)
+                z_n = part.continuous_latent(residual)
+                collected[name].append(
+                    z_n.permute(0, 2, 1).reshape(-1, z_n.size(1)).cpu()
+                )
+    out = {}
+    for name in model.parts:
+        data = torch.cat(collected[name], dim=0)
+        if data.size(0) > max_tokens:
+            pick = torch.randperm(data.size(0), generator=torch.Generator().manual_seed(seed))[:max_tokens]
+            data = data[pick]
+        print(f"Fitting residual codebook {name}: {data.size(0)} tokens")
+        out[name] = _kmeans_unit(
+            data.to(device), n_clusters, iters=iters, seed=seed
+        ).cpu()
+    return out
 
 
 def _serialize_stats(stats):
@@ -119,6 +200,9 @@ def main():
     early_stop_patience = tr_cfg.get("early_stop_patience", 0)
     quantize_from_epoch = tr_cfg.get("quantize_from_epoch", 3)
     quantize_lr = tr_cfg.get("quantize_lr", 1e-4)
+    posthoc_kmeans = tr_cfg.get("posthoc_kmeans", True)
+    residual_kmeans_max_tokens = tr_cfg.get("residual_kmeans_max_tokens", 200000)
+    residual_kmeans_iters = tr_cfg.get("residual_kmeans_iters", 8)
     velocity_weight = tr_cfg.get("velocity_weight", 0.1)
     out_path = args.out or Path(st_cfg["checkpoint"])
     best_val = float("inf")
@@ -126,8 +210,8 @@ def main():
 
     for epoch in range(1, epochs + 1):
         model.train()
-        quantize = epoch >= quantize_from_epoch
-        if epoch == quantize_from_epoch:
+        quantize = (not posthoc_kmeans) and epoch >= quantize_from_epoch
+        if (not posthoc_kmeans) and epoch == quantize_from_epoch:
             for group in optimizer.param_groups:
                 group["lr"] = quantize_lr
             print(f"Quantization starts: lr -> {quantize_lr}")
@@ -179,6 +263,28 @@ def main():
                 f"(no improvement for {early_stop_patience} epochs)"
             )
             break
+
+    if posthoc_kmeans:
+        print("Fitting post-hoc residual codebooks...")
+        model.residual_centroids = _fit_residual_codebooks(
+            model,
+            train_ds,
+            device,
+            n_clusters=st_cfg.get("codebook_size", 2048),
+            max_tokens=residual_kmeans_max_tokens,
+            iters=residual_kmeans_iters,
+            seed=args.seed,
+        )
+        model.save(
+            out_path,
+            extra={
+                "stats": _serialize_stats(stats),
+                "val_loss": best_val,
+                "epoch": epoch,
+                "mode": "posthoc_kmeans",
+            },
+        )
+        print(f"Post-hoc tokenizer saved: {out_path}")
 
     print(f"Done. Best val loss: {best_val:.6f}")
 

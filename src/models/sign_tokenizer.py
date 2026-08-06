@@ -233,6 +233,13 @@ class PartVQVAE(nn.Module):
             commit = z.new_zeros(())
         return z_q, ids, commit
 
+    def continuous_latent(self, x: torch.Tensor) -> torch.Tensor:
+        """x: (B, T, part_dim) -> unit-norm latent (B, C, N)."""
+        x = x.transpose(1, 2)
+        h = self.encoder(x)
+        z = self.proj(h)
+        return F.normalize(z, dim=1)
+
     def _decode_latent(self, z_q: torch.Tensor) -> torch.Tensor:
         """z_q: (B, C, N) -> residual pose part (B, T, part_dim)."""
         h = self.decoder(self.dec_proj(z_q))
@@ -325,6 +332,7 @@ class SignTokenizer(nn.Module):
             }
         )
         self.mean_centroids: Optional[Dict[str, torch.Tensor]] = None
+        self.residual_centroids: Optional[Dict[str, torch.Tensor]] = None
 
     def _pose_parts(self, pose: torch.Tensor) -> Dict[str, torch.Tensor]:
         if pose.size(-1) == self.pose_dim + 1:
@@ -443,6 +451,10 @@ class SignTokenizer(nn.Module):
             state["mean_centroids"] = {
                 k: v.detach().cpu().numpy() for k, v in self.mean_centroids.items()
             }
+        if self.residual_centroids is not None:
+            state["residual_centroids"] = {
+                k: v.detach().cpu().numpy() for k, v in self.residual_centroids.items()
+            }
         if extra:
             state.update(extra)
         torch.save(state, path)
@@ -467,6 +479,11 @@ class SignTokenizer(nn.Module):
             model.mean_centroids = {
                 k: torch.as_tensor(np.asarray(v, dtype=np.float32))
                 for k, v in ckpt["mean_centroids"].items()
+            }
+        if "residual_centroids" in ckpt:
+            model.residual_centroids = {
+                k: torch.as_tensor(np.asarray(v, dtype=np.float32))
+                for k, v in ckpt["residual_centroids"].items()
             }
         model.eval()
         return model

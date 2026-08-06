@@ -33,6 +33,9 @@ tokenizer_training:
   velocity_weight: 0.1
   early_stop_patience: 20
   quantize_from_epoch: 3
+  posthoc_kmeans: true
+  residual_kmeans_max_tokens: 200000
+  residual_kmeans_iters: 8
   val_ratio: 0.1
   num_workers: 0
   max_samples: 0
