@@ -22,12 +22,13 @@ from src.evaluation.sign_metrics import (
     summarize_generation,
     text_conditioning_distance,
 )
+from src.training.rewards import bone_length_variance, hand_reward, jerk_score
 from src.utils.helpers import load_config
 
 
 def parse_args():
     p = argparse.ArgumentParser(description="Evaluate sign generation")
-    p.add_argument("--kind", choices=["qwen", "diffusion"], default="qwen")
+    p.add_argument("--kind", choices=["qwen", "diffusion", "hierarchical"], default="qwen")
     p.add_argument("--config", type=Path, default=Path("configs/qwen_slp.yaml"))
     p.add_argument("--ckpt", type=Path, default=None)
     p.add_argument("--adapter", type=Path, default=None)
@@ -46,6 +47,13 @@ def _load_model(args):
         return SignQwenPipeline(
             config_path=args.config,
             adapter_dir=args.adapter,
+            device=args.device,
+        )
+    if args.kind == "hierarchical":
+        from src.inference.hierarchical_pipeline import HierarchicalSignPipeline
+        return HierarchicalSignPipeline(
+            config_path=args.config,
+            planner_adapter_dir=args.adapter,
             device=args.device,
         )
     if not args.ckpt:
@@ -96,7 +104,15 @@ def main():
                 except Exception as e:
                     print(f"  VLM error: {e}")
             summary = summarize_generation(pred, gt, vlm_score=vlm_score)
-            summary.update({"language": lang, "text": text})
+            summary.update(
+                {
+                    "language": lang,
+                    "text": text,
+                    "bone_variance": bone_length_variance(pred),
+                    "jerk": jerk_score(pred),
+                    "hand_reward": hand_reward(pred),
+                }
+            )
             results.append(summary)
             print(
                 f"[{lang}] vlm={vlm_score:.2f} motion={summary['pred_motion']:.4f} "

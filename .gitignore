@@ -43,3 +43,7 @@ Prompt2Sign/
 # Qwen SLP generated token data
 data/qwen_sft/
 *.log
+
+# Hierarchical SLP generated token data
+data/hierarchical_sft/
+data/flow_dit/

@@ -166,3 +166,44 @@ Evaluation:
 ```bash
 python scripts/eval_sign.py --kind qwen --config configs/qwen_slp.yaml --vlm
 ```
+
+
+## Hierarchical Sign-Flow with Physics-RL (final route)
+
+The final architecture separates semantic planning from low-level detail:
+
+```
+Text + Language Tag
+  -> Qwen3.5 Planner: coarse semantic/kinematic plan tokens + duration
+  -> Flow-DiT: conditional flow matching, continuous 150D skeleton
+  -> MANO-IK Refiner: bone-length and joint-angle physical constraints
+  -> Multi-objective GRPO: semantic / physical / hand reward alignment
+```
+
+Training order:
+
+```bash
+python scripts/train_hierarchical_tokenizer.py --config configs/qwen_slp_v2.yaml
+python scripts/prepare_planner_tokens.py --config configs/qwen_slp_v2.yaml
+python scripts/train_qwen_planner.py --config configs/qwen_slp_v2.yaml
+python scripts/train_flow_dit.py --config configs/qwen_slp_v2.yaml
+python scripts/train_grpo.py --config configs/qwen_slp_v2.yaml --mode qwen
+```
+
+Inference:
+
+```bash
+python scripts/infer_hierarchical_slp.py --text "hello world" --lang ASL --config configs/qwen_slp_v2.yaml
+python scripts/eval_sign.py --kind hierarchical --config configs/qwen_slp_v2.yaml --vlm
+```
+
+The old mean-residual AE + post-hoc k-means + Qwen-direct-token route remains
+available in `configs/qwen_slp.yaml` as a baseline; new training uses
+`configs/qwen_slp_v2.yaml`.
+
+To check the skeleton connections against the official Prompt2Sign model and render a training-set GIF:
+
+```bash
+python scripts/verify_keypoint_connections.py --lang asl --index 0
+```
+

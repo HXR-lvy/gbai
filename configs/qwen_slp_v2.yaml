@@ -1,0 +1,160 @@
+# Hierarchical Sign-Flow with Physics-RL (finalized SOTA architecture)
+#
+# Stage 1: Spatio-temporal RVQ-VAE tokenizer (semantic 8x / kinematic 4x /
+#          articulatory 1x)
+# Stage 2: Qwen3.5 Planner SFT -> coarse semantic/kinematic tokens
+# Stage 3: Flow-DiT conditional flow matching -> continuous 150D skeleton
+# Stage 4: MANO-IK hand refiner + multi-objective GRPO alignment
+#
+# Target: 48GB single GPU (A6000 / L40S / A100-40GB style node)
+
+qwen:
+  model_name: Qwen/Qwen3.5-4B-Base
+  adapter_dir: outputs/hierarchical_slp/planner_lora
+  max_length: 4096
+  generation:
+    max_new_tokens: 4096
+    do_sample: true
+    temperature: 0.2
+    top_p: 0.9
+    repetition_penalty: 1.1
+
+hierarchical_tokenizer:
+  checkpoint: outputs/hierarchical_slp/hierarchical_tokenizer.pt
+  pose_dim: 150
+  code_dim: 128
+  hidden: 256
+  semantic_codebook_size: 2048
+  kinematic_codebook_size: 2048
+  articulatory_codebook_size: 2048
+  semantic_levels: 2
+  kinematic_levels: 2
+  articulatory_levels: 1
+  ema_decay: 0.99
+  commitment_cost: 0.25
+
+tokenizer_training:
+  epochs: 120
+  batch_size: 32
+  window: 128
+  lr: 0.001
+  quantize_lr: 0.0001
+  weight_decay: 0.0001
+  velocity_weight: 0.05
+  jerk_weight: 0.1
+  bone_weight: 0.2
+  early_stop_patience: 20
+  max_batch_cap: 500
+  stages:
+    semantic:
+      epochs: 40
+      lr: 0.001
+    kinematic:
+      epochs: 40
+      lr: 0.0005
+    articulatory:
+      epochs: 40
+      lr: 0.0005
+  val_ratio: 0.1
+  num_workers: 0
+  max_samples: 0
+
+planner:
+  token_vocab_size: 8192
+  max_tokens: 512
+
+planner_training:
+  epochs: 3
+  batch_size: 2
+  eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  lr: 0.0002
+  warmup_ratio: 0.05
+  grad_clip: 1.0
+  lora_rank: 32
+  lora_alpha: 64
+  lora_dropout: 0.05
+  eval_steps: 500
+  save_steps: 500
+  logging_steps: 20
+  save_total_limit: 3
+
+flow_dit:
+  checkpoint: outputs/hierarchical_slp/flow_dit.pt
+  d_model: 384
+  n_heads: 8
+  n_layers: 8
+  dropout: 0.1
+  cond_dim: 512
+  sample_steps: 16
+  sigma_min: 0.001
+
+flow_training:
+  epochs: 60
+  batch_size: 16
+  window: 128
+  lr: 0.0001
+  weight_decay: 0.0001
+  grad_clip: 1.0
+  velocity_weight: 0.05
+  jerk_weight: 0.1
+  bone_weight: 0.2
+  val_ratio: 0.1
+  num_workers: 0
+  max_samples: 0
+
+refiner:
+  iterations: 5
+  bone_tolerance: 0.02
+  joint_angle_clamp: -0.2
+  finetune: false
+
+grpo:
+  enabled: true
+  group_size: 8
+  beta: 0.04
+  lr: 0.00001
+  max_steps: 1000
+  grad_clip: 1.0
+  reward:
+    semantic: 0.4
+    physical: 0.3
+    hand: 0.3
+
+data:
+  planner_out_dir: data/hierarchical_sft
+  flow_data_dir: data/flow_dit
+  max_samples: 0
+
+languages:
+  asl:
+    data_dir: data/asl
+    iso_code: ASL
+    text_lang: en
+    name: American Sign Language
+    min_motion: 0.005
+  gsl:
+    data_dir: data/gsl
+    iso_code: GSL
+    text_lang: de
+    name: German Sign Language
+    min_motion: 0.0
+
+vlm:
+  backend: local
+  local:
+    model_name: Qwen/Qwen3.5-4B
+    device: auto
+    dtype: bfloat16
+  api:
+    provider: openai
+    model: gpt-4o
+
+inference:
+  max_frames: 256
+  fps: 25
+  motion_threshold: 0.001
+  smooth: true
+  smooth_window: 5
+
+output_dir: outputs/hierarchical_slp
